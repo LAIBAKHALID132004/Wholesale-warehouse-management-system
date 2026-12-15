@@ -2,7 +2,6 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 
 const navigation = [
   { name: "Dashboard", icon: "▦", href: "/", active: true },
@@ -12,6 +11,7 @@ const navigation = [
   { name: "Picking Lists", icon: "☷", href: "/picking-lists" },
   { name: "Deliveries", icon: "↗", href: "/deliveries" },
   { name: "Customers", icon: "♙", href: "/customers" },
+  { name: "Upload Management", icon: "☁", href: "/uploads" },
 ];
 
 const orders = [
@@ -160,10 +160,10 @@ export default function Dashboard() {
 
             <nav className="space-y-2">
               {navigation.map((item) => (
-                <Link
+                <a
                   key={item.name}
                   href={item.href}
-                  className={`relative z-30 flex cursor-pointer items-center gap-3 rounded-xl px-4 py-3 text-sm transition ${
+                  className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition ${
                     item.active
                       ? "bg-blue-600 font-semibold text-white shadow-lg shadow-blue-900/30"
                       : "text-slate-300 hover:bg-white/10 hover:text-white"
@@ -173,7 +173,7 @@ export default function Dashboard() {
                     {item.icon}
                   </span>
                   {item.name}
-                </Link>
+                </a>
               ))}
             </nav>
           </div>
@@ -226,9 +226,10 @@ export default function Dashboard() {
 
                 {searchQuery.trim() && (
                   <div className="absolute right-0 top-12 z-50 max-h-72 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+
                     {filteredResults.length > 0 ? (
                       filteredResults.map((item, index) => (
-                        <Link
+                        <a
                           key={`${item.name}-${index}`}
                           href={item.href}
                           className="block rounded-lg px-3 py-3 hover:bg-blue-50"
@@ -239,13 +240,14 @@ export default function Dashboard() {
                           <p className="mt-1 text-xs text-slate-500">
                             {item.detail}
                           </p>
-                        </Link>
+                        </a>
                       ))
                     ) : (
                       <p className="p-3 text-sm text-slate-500">
                         No matching results found.
                       </p>
                     )}
+
                   </div>
                 )}
               </div>
@@ -290,7 +292,7 @@ export default function Dashboard() {
 
                     <div className="mt-3 space-y-3">
 
-                      <Link
+                      <a
                         href="/orders"
                         className="block rounded-xl bg-orange-50 p-3 transition hover:bg-orange-100"
                       >
@@ -300,9 +302,9 @@ export default function Dashboard() {
                         <p className="mt-1 text-xs text-orange-700">
                           {pendingOrders} orders are waiting for processing.
                         </p>
-                      </Link>
+                      </a>
 
-                      <Link
+                      <a
                         href="/inventory"
                         className="block rounded-xl bg-red-50 p-3 transition hover:bg-red-100"
                       >
@@ -312,9 +314,9 @@ export default function Dashboard() {
                         <p className="mt-1 text-xs text-red-700">
                           {stockItems.filter((item) => item.level === "Low").length} products have low stock.
                         </p>
-                      </Link>
+                      </a>
 
-                      <Link
+                      <a
                         href="/picking-lists"
                         className="block rounded-xl bg-blue-50 p-3 transition hover:bg-blue-100"
                       >
@@ -324,7 +326,7 @@ export default function Dashboard() {
                         <p className="mt-1 text-xs text-blue-700">
                           {pendingPicking} picking lists are waiting.
                         </p>
-                      </Link>
+                      </a>
 
                     </div>
                   </div>
