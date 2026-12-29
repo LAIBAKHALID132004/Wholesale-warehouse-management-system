@@ -1,124 +1,108 @@
 
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
-
-type Warehouse = "UK" | "Ireland";
+import { useEffect, useMemo, useState } from "react";
+import { supabase } from "@/lib/supabase";
 
 type InventoryProduct = {
-  id: number;
+  id: string | number;
   name: string;
   sku: string;
-  category: string;
-  ukStock: number;
-  irelandStock: number;
-  minimumStock: number;
+  unit: string | null;
+  warehouse_id: string | number | null;
 };
 
-const initialInventory: InventoryProduct[] = [
-  { id: 1, name: "Basmati Rice", sku: "PRD-001", category: "Grains", ukStock: 50, irelandStock: 30, minimumStock: 15 },
-  { id: 2, name: "Cooking Oil", sku: "PRD-002", category: "Oils", ukStock: 30, irelandStock: 20, minimumStock: 15 },
-  { id: 3, name: "White Sugar", sku: "PRD-003", category: "Groceries", ukStock: 40, irelandStock: 25, minimumStock: 15 },
-  { id: 4, name: "Wheat Flour", sku: "PRD-004", category: "Grains", ukStock: 25, irelandStock: 15, minimumStock: 15 },
-];
-
 export default function InventoryPage() {
-  const [inventory, setInventory] = useState(initialInventory);
+  const [inventory, setInventory] = useState<InventoryProduct[]>([]);
   const [search, setSearch] = useState("");
   const [warehouseFilter, setWarehouseFilter] = useState("All");
-  const [statusFilter, setStatusFilter] = useState("All");
-  const [selectedProduct, setSelectedProduct] = useState<InventoryProduct | null>(null);
-  const [warehouse, setWarehouse] = useState<Warehouse>("UK");
-  const [action, setAction] = useState<"Add" | "Remove">("Add");
-  const [quantity, setQuantity] = useState("1");
-  const [message, setMessage] = useState("");
+  const [selectedProduct, setSelectedProduct] =
+    useState<InventoryProduct | null>(null);
 
-  const totalUK = inventory.reduce((sum, item) => sum + item.ukStock, 0);
-  const totalIreland = inventory.reduce((sum, item) => sum + item.irelandStock, 0);
-  const totalStock = totalUK + totalIreland;
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
 
-  const lowStockCount = inventory.filter(
-    (item) => item.ukStock <= item.minimumStock || item.irelandStock <= item.minimumStock
-  ).length;
+  useEffect(() => {
+    let active = true;
+
+    async function fetchInventory() {
+      setLoading(true);
+      setError("");
+
+      const { data, error: fetchError } = await supabase
+        .from("products")
+        .select("id, name, sku, unit, warehouse_id")
+        .order("name", { ascending: true });
+
+      if (!active) return;
+
+      if (fetchError) {
+        setError(fetchError.message);
+        setInventory([]);
+      } else {
+        setInventory((data || []) as InventoryProduct[]);
+      }
+
+      setLoading(false);
+    }
+
+    fetchInventory().catch((err) => {
+      if (!active) return;
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load products from Supabase."
+      );
+
+      setInventory([]);
+      setLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [reload]);
 
   const filteredInventory = useMemo(() => {
     return inventory.filter((item) => {
       const matchesSearch =
         item.name.toLowerCase().includes(search.toLowerCase()) ||
-        item.sku.toLowerCase().includes(search.toLowerCase());
+        item.sku.toLowerCase().includes(search.toLowerCase()) ||
+        String(item.warehouse_id || "")
+          .toLowerCase()
+          .includes(search.toLowerCase());
 
-      const ukLow = item.ukStock <= item.minimumStock;
-      const irelandLow = item.irelandStock <= item.minimumStock;
+      const assigned =
+        item.warehouse_id !== null &&
+        String(item.warehouse_id).trim() !== "";
+
       const matchesWarehouse =
         warehouseFilter === "All" ||
-        (warehouseFilter === "UK" && item.ukStock >= 0) ||
-        (warehouseFilter === "Ireland" && item.irelandStock >= 0);
+        (warehouseFilter === "Assigned" && assigned) ||
+        (warehouseFilter === "Unassigned" && !assigned);
 
-      const matchesStatus =
-        statusFilter === "All" ||
-        (statusFilter === "Low Stock" && (ukLow || irelandLow)) ||
-        (statusFilter === "In Stock" && !ukLow && !irelandLow);
-
-      return matchesSearch && matchesWarehouse && matchesStatus;
+      return matchesSearch && matchesWarehouse;
     });
-  }, [inventory, search, warehouseFilter, statusFilter]);
+  }, [inventory, search, warehouseFilter]);
 
-  function openAdjustment(product: InventoryProduct, location: Warehouse) {
-    setSelectedProduct(product);
-    setWarehouse(location);
-    setAction("Add");
-    setQuantity("1");
-    setMessage("");
-  }
+  const assignedCount = inventory.filter(
+    (item) =>
+      item.warehouse_id !== null &&
+      String(item.warehouse_id).trim() !== ""
+  ).length;
 
-  function handleAdjustment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const unassignedCount = inventory.length - assignedCount;
 
-    if (!selectedProduct) return;
+  const totalProducts = inventory.length;
 
-    const amount = Number(quantity);
-
-    if (!Number.isInteger(amount) || amount <= 0) {
-      setMessage("Enter a valid positive whole number.");
-      return;
+  function getWarehouseLabel(warehouseId: string | number | null) {
+    if (warehouseId === null || String(warehouseId).trim() === "") {
+      return "Not assigned";
     }
 
-    const currentStock =
-      warehouse === "UK"
-        ? selectedProduct.ukStock
-        : selectedProduct.irelandStock;
-
-    if (action === "Remove" && amount > currentStock) {
-      setMessage("There is not enough stock available to remove.");
-      return;
-    }
-
-    setInventory((current) =>
-      current.map((item) => {
-        if (item.id !== selectedProduct.id) return item;
-
-        const change = action === "Add" ? amount : -amount;
-
-        return warehouse === "UK"
-          ? { ...item, ukStock: item.ukStock + change }
-          : { ...item, irelandStock: item.irelandStock + change };
-      })
-    );
-
-    setSelectedProduct(null);
-    setMessage("");
-  }
-
-  function getStockStatus(stock: number, minimum: number) {
-    if (stock === 0) {
-      return { label: "Out of Stock", style: "bg-red-100 text-red-700" };
-    }
-
-    if (stock <= minimum) {
-      return { label: "Low Stock", style: "bg-orange-100 text-orange-700" };
-    }
-
-    return { label: "In Stock", style: "bg-emerald-100 text-emerald-700" };
+    return String(warehouseId);
   }
 
   return (
@@ -126,86 +110,166 @@ export default function InventoryPage() {
 
       {/* PAGE HEADER */}
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 py-5 sm:px-8">
+
         <div>
-          <p className="text-xs text-slate-400">Universal Food / Warehouse</p>
+          <p className="text-xs text-slate-400">
+            Universal Food / Warehouse
+          </p>
+
           <h1 className="mt-1 text-2xl font-bold text-slate-900">
             Inventory Management
           </h1>
+
           <p className="mt-1 text-sm text-slate-500">
-            Monitor and manage stock across UK and Ireland warehouses.
+            View products and their warehouse assignments.
           </p>
         </div>
 
-        <span className="rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700">
-          Inventory Overview
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700">
+            Inventory Overview
+          </span>
+
+          <button
+            onClick={() => setReload((value) => value + 1)}
+            disabled={loading}
+            className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            {loading ? "Loading..." : "Refresh"}
+          </button>
+        </div>
+
       </header>
 
       <div className="space-y-7 p-5 sm:p-8">
+
+        {/* ERROR MESSAGE */}
+        {error && (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+            <p className="font-semibold text-red-700">
+              Could not load inventory products.
+            </p>
+
+            <p className="mt-1 text-sm text-red-600">
+              {error}
+            </p>
+          </div>
+        )}
+
+        {/* DATABASE INFORMATION */}
+        <div className="rounded-xl border border-blue-100 bg-blue-50 p-4">
+          <p className="text-sm font-semibold text-blue-800">
+            Database-connected product records
+          </p>
+
+          <p className="mt-1 text-xs leading-5 text-blue-700">
+            Product name, SKU, unit and warehouse ID are loaded from
+            the Supabase products table. Stock quantities and minimum
+            levels will appear after the stock schema is connected.
+          </p>
+        </div>
 
         {/* SUMMARY CARDS */}
         <section className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
 
           <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
-            <p className="text-sm text-slate-500">Total Stock Units</p>
-            <h2 className="mt-4 text-3xl font-bold text-slate-900">{totalStock}</h2>
-            <p className="mt-2 text-xs text-slate-400">Combined warehouse stock</p>
+            <p className="text-sm text-slate-500">
+              Total Products
+            </p>
+
+            <h2 className="mt-4 text-3xl font-bold text-slate-900">
+              {loading ? "..." : totalProducts}
+            </h2>
+
+            <p className="mt-2 text-xs text-slate-400">
+              Products in database
+            </p>
           </div>
 
           <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
-            <p className="text-sm text-slate-500">🇬🇧 UK Warehouse</p>
-            <h2 className="mt-4 text-3xl font-bold text-blue-600">{totalUK}</h2>
-            <p className="mt-2 text-xs text-slate-400">Available stock units</p>
+            <p className="text-sm text-slate-500">
+              Assigned Products
+            </p>
+
+            <h2 className="mt-4 text-3xl font-bold text-blue-600">
+              {loading ? "..." : assignedCount}
+            </h2>
+
+            <p className="mt-2 text-xs text-slate-400">
+              Products with warehouse ID
+            </p>
           </div>
 
           <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
-            <p className="text-sm text-slate-500">🇮🇪 Ireland Warehouse</p>
-            <h2 className="mt-4 text-3xl font-bold text-emerald-600">{totalIreland}</h2>
-            <p className="mt-2 text-xs text-slate-400">Available stock units</p>
+            <p className="text-sm text-slate-500">
+              Unassigned Products
+            </p>
+
+            <h2 className="mt-4 text-3xl font-bold text-orange-600">
+              {loading ? "..." : unassignedCount}
+            </h2>
+
+            <p className="mt-2 text-xs text-slate-400">
+              Products without warehouse ID
+            </p>
           </div>
 
           <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
-            <p className="text-sm text-slate-500">Low Stock Products</p>
-            <h2 className="mt-4 text-3xl font-bold text-orange-600">{lowStockCount}</h2>
-            <p className="mt-2 text-xs text-slate-400">Products needing attention</p>
+            <p className="text-sm text-slate-500">
+              Product Records
+            </p>
+
+            <h2 className="mt-4 text-3xl font-bold text-emerald-600">
+              {loading ? "..." : inventory.length}
+            </h2>
+
+            <p className="mt-2 text-xs text-slate-400">
+              Loaded from Supabase
+            </p>
           </div>
 
         </section>
 
-        {/* WAREHOUSE CARDS */}
+        {/* WAREHOUSE OVERVIEW */}
         <section className="grid grid-cols-1 gap-5 md:grid-cols-2">
 
           <div className="rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 to-white p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-semibold text-slate-700">🇬🇧 United Kingdom</p>
-                <h3 className="mt-3 text-3xl font-bold text-blue-700">{totalUK} Units</h3>
-                <p className="mt-1 text-xs text-slate-500">UK warehouse inventory</p>
+                <p className="text-sm font-semibold text-slate-700">
+                  Warehouse Assignment
+                </p>
+
+                <h3 className="mt-3 text-3xl font-bold text-blue-700">
+                  {loading ? "..." : assignedCount} Products
+                </h3>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Products with a warehouse reference
+                </p>
               </div>
+
               <span className="text-4xl">📦</span>
-            </div>
-            <div className="mt-5 h-2 rounded-full bg-blue-100">
-              <div
-                className="h-2 rounded-full bg-blue-500"
-                style={{ width: `${totalStock ? (totalUK / totalStock) * 100 : 0}%` }}
-              />
             </div>
           </div>
 
-          <div className="rounded-2xl border border-emerald-100 bg-gradient-to-r from-emerald-50 to-white p-6">
+          <div className="rounded-2xl border border-orange-100 bg-gradient-to-r from-orange-50 to-white p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-semibold text-slate-700">🇮🇪 Ireland</p>
-                <h3 className="mt-3 text-3xl font-bold text-emerald-700">{totalIreland} Units</h3>
-                <p className="mt-1 text-xs text-slate-500">Ireland warehouse inventory</p>
+                <p className="text-sm font-semibold text-slate-700">
+                  Pending Assignment
+                </p>
+
+                <h3 className="mt-3 text-3xl font-bold text-orange-700">
+                  {loading ? "..." : unassignedCount} Products
+                </h3>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Products without a warehouse reference
+                </p>
               </div>
-              <span className="text-4xl">📦</span>
-            </div>
-            <div className="mt-5 h-2 rounded-full bg-emerald-100">
-              <div
-                className="h-2 rounded-full bg-emerald-500"
-                style={{ width: `${totalStock ? (totalIreland / totalStock) * 100 : 0}%` }}
-              />
+
+              <span className="text-4xl">🏷️</span>
             </div>
           </div>
 
@@ -213,15 +277,21 @@ export default function InventoryPage() {
 
         {/* FILTERS */}
         <section className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
+
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+
             <div>
-              <h2 className="font-bold text-slate-900">Warehouse Stock</h2>
+              <h2 className="font-bold text-slate-900">
+                Product Inventory
+              </h2>
+
               <p className="mt-1 text-xs text-slate-400">
-                Search products and review their stock levels.
+                Search products and review warehouse assignments.
               </p>
             </div>
 
             <div className="flex flex-col gap-3 sm:flex-row">
+
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
@@ -231,23 +301,16 @@ export default function InventoryPage() {
 
               <select
                 value={warehouseFilter}
-                onChange={(event) => setWarehouseFilter(event.target.value)}
+                onChange={(event) =>
+                  setWarehouseFilter(event.target.value)
+                }
                 className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-blue-500"
               >
-                <option value="All">All Warehouses</option>
-                <option value="UK">United Kingdom</option>
-                <option value="Ireland">Ireland</option>
+                <option value="All">All Products</option>
+                <option value="Assigned">Assigned</option>
+                <option value="Unassigned">Unassigned</option>
               </select>
 
-              <select
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-                className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-blue-500"
-              >
-                <option value="All">All Statuses</option>
-                <option value="In Stock">In Stock</option>
-                <option value="Low Stock">Low Stock</option>
-              </select>
             </div>
           </div>
         </section>
@@ -256,146 +319,156 @@ export default function InventoryPage() {
         <section className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
 
           <div className="border-b border-slate-100 p-5">
-            <h2 className="font-bold text-slate-900">Inventory Details</h2>
+            <h2 className="font-bold text-slate-900">
+              Inventory Details
+            </h2>
+
             <p className="mt-1 text-xs text-slate-400">
-              {filteredInventory.length} products displayed
+              {loading
+                ? "Loading products..."
+                : `${filteredInventory.length} products displayed`}
             </p>
           </div>
 
           <div className="overflow-x-auto">
+
             <table className="w-full min-w-[850px] text-left text-sm">
 
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-400">
                 <tr>
                   <th className="px-6 py-4">Product</th>
-                  <th className="px-6 py-4">UK Stock</th>
-                  <th className="px-6 py-4">Ireland Stock</th>
-                  <th className="px-6 py-4">Total Stock</th>
-                  <th className="px-6 py-4">Minimum Level</th>
-                  <th className="px-6 py-4">Status</th>
+                  <th className="px-6 py-4">SKU</th>
+                  <th className="px-6 py-4">Unit</th>
+                  <th className="px-6 py-4">Warehouse ID</th>
+                  <th className="px-6 py-4">Assignment</th>
                   <th className="px-6 py-4">Actions</th>
                 </tr>
               </thead>
 
               <tbody className="divide-y divide-slate-100">
-                {filteredInventory.map((item) => {
-                  const ukStatus = getStockStatus(item.ukStock, item.minimumStock);
-                  const irelandStatus = getStockStatus(item.irelandStock, item.minimumStock);
-                  const hasLowStock =
-                    item.ukStock <= item.minimumStock ||
-                    item.irelandStock <= item.minimumStock;
 
-                  return (
-                    <tr key={item.id} className="hover:bg-slate-50">
-                      <td className="px-6 py-4">
-                        <p className="font-semibold text-slate-800">{item.name}</p>
-                        <p className="mt-1 text-xs text-slate-400">
-                          {item.sku} · {item.category}
-                        </p>
-                      </td>
+                {loading && (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-6 py-12 text-center text-slate-400"
+                    >
+                      Loading inventory from Supabase...
+                    </td>
+                  </tr>
+                )}
 
-                      <td className="px-6 py-4">
-                        <p className="font-semibold text-slate-700">{item.ukStock} units</p>
-                        <span className={`mt-1 inline-block rounded-full px-2 py-1 text-[10px] font-semibold ${ukStatus.style}`}>
-                          {ukStatus.label}
-                        </span>
-                      </td>
+                {!loading &&
+                  !error &&
+                  filteredInventory.map((item) => {
+                    const assigned =
+                      item.warehouse_id !== null &&
+                      String(item.warehouse_id).trim() !== "";
 
-                      <td className="px-6 py-4">
-                        <p className="font-semibold text-slate-700">{item.irelandStock} units</p>
-                        <span className={`mt-1 inline-block rounded-full px-2 py-1 text-[10px] font-semibold ${irelandStatus.style}`}>
-                          {irelandStatus.label}
-                        </span>
-                      </td>
+                    return (
+                      <tr
+                        key={String(item.id)}
+                        className="hover:bg-slate-50"
+                      >
+                        <td className="px-6 py-4">
+                          <p className="font-semibold text-slate-800">
+                            {item.name}
+                          </p>
 
-                      <td className="px-6 py-4 font-bold text-slate-800">
-                        {item.ukStock + item.irelandStock}
-                      </td>
+                          <p className="mt-1 text-xs text-slate-400">
+                            ID: {item.id}
+                          </p>
+                        </td>
 
-                      <td className="px-6 py-4 text-slate-500">
-                        {item.minimumStock} units
-                      </td>
+                        <td className="px-6 py-4 font-medium text-slate-600">
+                          {item.sku}
+                        </td>
 
-                      <td className="px-6 py-4">
-                        <span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
-                          hasLowStock
-                            ? "bg-orange-50 text-orange-700"
-                            : "bg-emerald-50 text-emerald-700"
-                        }`}>
-                          {hasLowStock ? "Attention Needed" : "Healthy"}
-                        </span>
-                      </td>
+                        <td className="px-6 py-4 text-slate-600">
+                          {item.unit || "—"}
+                        </td>
 
-                      <td className="px-6 py-4">
-                        <div className="flex gap-2">
+                        <td className="px-6 py-4 text-slate-600">
+                          {getWarehouseLabel(item.warehouse_id)}
+                        </td>
+
+                        <td className="px-6 py-4">
+                          <span
+                            className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
+                              assigned
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-orange-50 text-orange-700"
+                            }`}
+                          >
+                            {assigned ? "Assigned" : "Not Assigned"}
+                          </span>
+                        </td>
+
+                        <td className="px-6 py-4">
                           <button
-                            onClick={() => openAdjustment(item, "UK")}
+                            onClick={() => setSelectedProduct(item)}
                             className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100"
                           >
-                            UK ±
+                            View Details
                           </button>
-                          <button
-                            onClick={() => openAdjustment(item, "Ireland")}
-                            className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
-                          >
-                            IE ±
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                        </td>
+                      </tr>
+                    );
+                  })}
 
-                {filteredInventory.length === 0 && (
+                {!loading && !error && filteredInventory.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
+                    <td
+                      colSpan={6}
+                      className="px-6 py-12 text-center text-slate-400"
+                    >
                       No inventory products found.
                     </td>
                   </tr>
                 )}
-              </tbody>
 
+                {!loading && error && (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-6 py-12 text-center text-slate-400"
+                    >
+                      Inventory could not be loaded.
+                    </td>
+                  </tr>
+                )}
+
+              </tbody>
             </table>
           </div>
         </section>
 
-        {/* LOW STOCK ALERTS */}
+        {/* STOCK SCHEMA NOTICE */}
         <section className="rounded-2xl border border-orange-100 bg-white p-6 shadow-sm">
+
           <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-xl text-orange-600">!</span>
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-xl text-orange-600">
+              !
+            </span>
+
             <div>
-              <h2 className="font-bold text-slate-900">Low Stock Monitoring</h2>
+              <h2 className="font-bold text-slate-900">
+                Stock Quantity Management
+              </h2>
+
               <p className="mt-1 text-xs text-slate-400">
-                Products with stock at or below their minimum level.
+                Additional database fields are required.
               </p>
             </div>
           </div>
 
-          <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {inventory.filter(
-              (item) =>
-                item.ukStock <= item.minimumStock ||
-                item.irelandStock <= item.minimumStock
-            ).map((item) => (
-              <div key={item.id} className="rounded-xl bg-orange-50/70 p-4">
-                <p className="font-semibold text-slate-800">{item.name}</p>
-                {item.ukStock <= item.minimumStock && (
-                  <p className="mt-2 text-xs text-blue-700">
-                    🇬🇧 UK: {item.ukStock} units
-                  </p>
-                )}
-                {item.irelandStock <= item.minimumStock && (
-                  <p className="mt-2 text-xs text-emerald-700">
-                    🇮🇪 Ireland: {item.irelandStock} units
-                  </p>
-                )}
-              </div>
-            ))}
+          <p className="mt-4 text-sm leading-6 text-slate-600">
+            Live stock quantities, UK and Ireland stock breakdown,
+            minimum stock alerts and Add/Remove Stock operations are
+            not enabled because their database fields have not yet
+            been confirmed.
+          </p>
 
-            {lowStockCount === 0 && (
-              <p className="text-sm text-emerald-700">No low-stock products.</p>
-            )}
-          </div>
         </section>
 
         <footer className="border-t border-slate-200 pt-5 text-xs text-slate-400">
@@ -404,16 +477,19 @@ export default function InventoryPage() {
 
       </div>
 
-      {/* STOCK ADJUSTMENT MODAL */}
+      {/* PRODUCT DETAILS MODAL */}
       {selectedProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4">
+
           <div className="my-auto w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
 
             <div className="flex items-start justify-between">
+
               <div>
                 <h2 className="text-xl font-bold text-slate-900">
-                  Adjust Stock
+                  Product Details
                 </h2>
+
                 <p className="mt-1 text-sm text-slate-400">
                   {selectedProduct.name}
                 </p>
@@ -425,73 +501,60 @@ export default function InventoryPage() {
               >
                 ✕
               </button>
+
             </div>
 
-            <form onSubmit={handleAdjustment} className="mt-6 space-y-5">
+            <div className="mt-6 space-y-4">
 
               <div className="rounded-xl bg-slate-50 p-4">
-                <p className="text-xs text-slate-500">Selected Warehouse</p>
-                <p className="mt-1 font-semibold text-slate-800">
-                  {warehouse === "UK" ? "🇬🇧 United Kingdom" : "🇮🇪 Ireland"}
-                </p>
-                <p className="mt-2 text-sm text-slate-600">
-                  Current stock: {warehouse === "UK" ? selectedProduct.ukStock : selectedProduct.irelandStock} units
+                <p className="text-xs text-slate-500">Product ID</p>
+
+                <p className="mt-1 break-all font-semibold text-slate-800">
+                  {selectedProduct.id}
                 </p>
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-semibold text-slate-700">
-                  Adjustment Type
-                </label>
-                <select
-                  value={action}
-                  onChange={(event) => setAction(event.target.value as "Add" | "Remove")}
-                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500"
-                >
-                  <option value="Add">Add Stock</option>
-                  <option value="Remove">Remove Stock</option>
-                </select>
+                <p className="text-xs text-slate-500">Product Name</p>
+
+                <p className="mt-1 font-semibold">
+                  {selectedProduct.name}
+                </p>
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-semibold text-slate-700">
-                  Quantity (whole units)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  required
-                  value={quantity}
-                  onChange={(event) => setQuantity(event.target.value)}
-                  className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500"
-                />
-              </div>
+                <p className="text-xs text-slate-500">SKU</p>
 
-              {message && (
-                <p className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
-                  {message}
+                <p className="mt-1 font-semibold">
+                  {selectedProduct.sku}
                 </p>
-              )}
-
-              <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => setSelectedProduct(null)}
-                  className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-
-                <button
-                  type="submit"
-                  className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-700"
-                >
-                  Confirm Adjustment
-                </button>
               </div>
 
-            </form>
+              <div>
+                <p className="text-xs text-slate-500">Unit</p>
+
+                <p className="mt-1 font-semibold">
+                  {selectedProduct.unit || "—"}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs text-slate-500">Warehouse ID</p>
+
+                <p className="mt-1 break-all font-semibold">
+                  {getWarehouseLabel(selectedProduct.warehouse_id)}
+                </p>
+              </div>
+
+            </div>
+
+            <button
+              onClick={() => setSelectedProduct(null)}
+              className="mt-6 w-full rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              Close
+            </button>
+
           </div>
         </div>
       )}

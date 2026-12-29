@@ -1,400 +1,611 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { supabase } from "@/lib/supabase";
 
-type DeliveryStatus = "Pending" | "Dispatched" | "In Transit" | "Delivered";
-
-type Delivery = {
-  id: string;
-  orderId: string;
-  customer: string;
-  country: "United Kingdom" | "Ireland";
-  driver: string;
-  phone: string;
-  destination: string;
-  date: string;
-  status: DeliveryStatus;
-  podReference: string;
+type Order = {
+  id: string | number;
+  customer_id: string | number | null;
+  created_by: string | null;
+  status: string | null;
+  total_amount: number | string | null;
 };
 
-const initialDeliveries: Delivery[] = [
-  {
-    id: "DEL-001",
-    orderId: "ORD-1001",
-    customer: "Fresh Foods Ltd",
-    country: "United Kingdom",
-    driver: "James Wilson",
-    phone: "+44 7700 900111",
-    destination: "London, UK",
-    date: "2026-12-15",
-    status: "Pending",
-    podReference: "",
-  },
-  {
-    id: "DEL-002",
-    orderId: "ORD-1002",
-    customer: "Green Market",
-    country: "Ireland",
-    driver: "Patrick Murphy",
-    phone: "+353 85 123 4567",
-    destination: "Dublin, Ireland",
-    date: "2026-12-15",
-    status: "In Transit",
-    podReference: "",
-  },
-  {
-    id: "DEL-003",
-    orderId: "ORD-1003",
-    customer: "Daily Needs Store",
-    country: "United Kingdom",
-    driver: "Thomas Brown",
-    phone: "+44 7700 900222",
-    destination: "Manchester, UK",
-    date: "2026-12-14",
-    status: "Delivered",
-    podReference: "POD-001",
-  },
-  {
-    id: "DEL-004",
-    orderId: "ORD-1004",
-    customer: "Irish Grocery Hub",
-    country: "Ireland",
-    driver: "Sean Kelly",
-    phone: "+353 86 234 5678",
-    destination: "Cork, Ireland",
-    date: "2026-12-16",
-    status: "Dispatched",
-    podReference: "",
-  },
-  {
-    id: "DEL-005",
-    orderId: "ORD-1005",
-    customer: "City Wholesale",
-    country: "United Kingdom",
-    driver: "David Clark",
-    phone: "+44 7700 900333",
-    destination: "Birmingham, UK",
-    date: "2026-12-16",
-    status: "Pending",
-    podReference: "",
-  },
-];
-
-const statusStyles: Record<DeliveryStatus, string> = {
-  Pending: "bg-amber-100 text-amber-700",
-  Dispatched: "bg-blue-100 text-blue-700",
-  "In Transit": "bg-violet-100 text-violet-700",
-  Delivered: "bg-emerald-100 text-emerald-700",
+type Customer = {
+  id: string | number;
+  business_name: string;
 };
 
 export default function DeliveriesPage() {
-  const [deliveries, setDeliveries] = useState(initialDeliveries);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [customers, setCustomers] = useState<Record<string, string>>({});
+
   const [search, setSearch] = useState("");
-  const [countryFilter, setCountryFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [podInput, setPodInput] = useState("");
+  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
 
-  const selectedDelivery = deliveries.find((d) => d.id === selectedId);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [customerWarning, setCustomerWarning] = useState("");
 
-  const filteredDeliveries = useMemo(() => {
-    return deliveries.filter((d) => {
-      const matchesSearch =
-        d.id.toLowerCase().includes(search.toLowerCase()) ||
-        d.orderId.toLowerCase().includes(search.toLowerCase()) ||
-        d.customer.toLowerCase().includes(search.toLowerCase()) ||
-        d.driver.toLowerCase().includes(search.toLowerCase());
+  useEffect(() => {
+    let active = true;
 
-      const matchesCountry =
-        countryFilter === "All" || d.country === countryFilter;
+    async function fetchDeliveryOrders() {
+      setLoading(true);
+      setError("");
+      setCustomerWarning("");
 
-      const matchesStatus =
-        statusFilter === "All" || d.status === statusFilter;
+      try {
+        const [ordersResult, customersResult] = await Promise.all([
+          supabase
+            .from("orders")
+            .select("id, customer_id, created_by, status, total_amount"),
 
-      return matchesSearch && matchesCountry && matchesStatus;
-    });
-  }, [deliveries, search, countryFilter, statusFilter]);
+          supabase
+            .from("customers")
+            .select("id, business_name"),
+        ]);
 
-  const updateStatus = (id: string, status: DeliveryStatus) => {
-    setDeliveries((current) =>
-      current.map((d) => (d.id === id ? { ...d, status } : d))
-    );
-  };
+        if (!active) return;
 
-  const savePOD = () => {
-    if (!selectedDelivery || !podInput.trim()) {
-      alert("Please enter a POD reference.");
-      return;
+        if (ordersResult.error) {
+          setError(ordersResult.error.message);
+          setOrders([]);
+          return;
+        }
+
+        setOrders((ordersResult.data || []) as Order[]);
+
+        if (customersResult.error) {
+          setCustomerWarning(customersResult.error.message);
+        } else {
+          const lookup: Record<string, string> = {};
+
+          ((customersResult.data || []) as Customer[]).forEach(
+            (customer) => {
+              lookup[String(customer.id)] = customer.business_name;
+            }
+          );
+
+          setCustomers(lookup);
+        }
+      } catch (err) {
+        if (!active) return;
+
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load delivery information."
+        );
+      } finally {
+        if (active) setLoading(false);
+      }
     }
 
-    setDeliveries((current) =>
-      current.map((d) =>
-        d.id === selectedDelivery.id
-          ? {
-              ...d,
-              podReference: podInput.trim(),
-              status: "Delivered",
-            }
-          : d
+    fetchDeliveryOrders();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const statuses = useMemo(() => {
+    return Array.from(
+      new Set(
+        orders
+          .map((order) => order.status)
+          .filter(
+            (status): status is string =>
+              status !== null && status.trim() !== ""
+          )
       )
     );
+  }, [orders]);
 
-    setSelectedId(null);
-    setPodInput("");
+  const filteredOrders = useMemo(() => {
+    return orders.filter((order) => {
+      const customerName = order.customer_id
+        ? customers[String(order.customer_id)] || ""
+        : "";
+
+      const query = search.toLowerCase();
+
+      const matchesSearch =
+        String(order.id).toLowerCase().includes(query) ||
+        String(order.customer_id || "").toLowerCase().includes(query) ||
+        customerName.toLowerCase().includes(query);
+
+      const matchesStatus =
+        statusFilter === "All" || order.status === statusFilter;
+
+      return matchesSearch && matchesStatus;
+    });
+  }, [orders, customers, search, statusFilter]);
+
+  const total = orders.length;
+
+  const pending = orders.filter(
+    (order) => order.status?.toLowerCase() === "pending"
+  ).length;
+
+  const dispatched = orders.filter(
+    (order) => order.status?.toLowerCase() === "dispatched"
+  ).length;
+
+  const delivered = orders.filter(
+    (order) => order.status?.toLowerCase() === "delivered"
+  ).length;
+
+  const formatAmount = (amount: number | string | null) => {
+    const value = Number(amount || 0);
+
+    return Number.isFinite(value)
+      ? value.toLocaleString("en-GB", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })
+      : "—";
   };
 
-  const openDetails = (delivery: Delivery) => {
-    setSelectedId(delivery.id);
-    setPodInput(delivery.podReference);
+  const getCustomerName = (order: Order) => {
+    if (!order.customer_id) return "Not assigned";
+
+    return (
+      customers[String(order.customer_id)] ||
+      `Customer ID: ${order.customer_id}`
+    );
   };
 
-  const total = deliveries.length;
-  const pending = deliveries.filter((d) => d.status === "Pending").length;
-  const inTransit = deliveries.filter(
-    (d) => d.status === "In Transit"
-  ).length;
-  const delivered = deliveries.filter(
-    (d) => d.status === "Delivered"
-  ).length;
+  const statusStyle = (status: string | null) => {
+    switch (status?.toLowerCase()) {
+      case "pending":
+        return "bg-amber-100 text-amber-700";
 
-  const ukCount = deliveries.filter(
-    (d) => d.country === "United Kingdom"
-  ).length;
-  const irelandCount = deliveries.filter(
-    (d) => d.country === "Ireland"
-  ).length;
+      case "verified":
+      case "processing":
+        return "bg-blue-100 text-blue-700";
+
+      case "dispatched":
+      case "shipped":
+        return "bg-violet-100 text-violet-700";
+
+      case "delivered":
+      case "completed":
+        return "bg-emerald-100 text-emerald-700";
+
+      case "cancelled":
+        return "bg-red-100 text-red-700";
+
+      default:
+        return "bg-slate-100 text-slate-600";
+    }
+  };
 
   return (
     <main className="min-h-screen bg-slate-50 p-5 text-slate-800 sm:p-8">
+
       <div className="mx-auto max-w-7xl space-y-7">
+
+        {/* HEADER */}
         <header className="flex flex-wrap items-center justify-between gap-4">
+
           <div>
             <p className="text-sm text-slate-400">
               Universal Food / Operations
             </p>
+
             <h1 className="mt-1 text-3xl font-bold text-slate-900">
               Deliveries Management
             </h1>
+
             <p className="mt-2 text-sm text-slate-500">
-              Track deliveries, drivers and proof of delivery.
+              Review customer orders for delivery preparation.
             </p>
           </div>
+
           <span className="rounded-xl bg-blue-100 px-4 py-2 text-sm font-semibold text-blue-700">
             Delivery Operations
           </span>
+
         </header>
 
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {[
-            { label: "Total Deliveries", value: total, color: "text-slate-900" },
-            { label: "Pending", value: pending, color: "text-amber-600" },
-            { label: "In Transit", value: inTransit, color: "text-violet-600" },
-            { label: "Delivered", value: delivered, color: "text-emerald-600" },
-          ].map((card) => (
-            <div key={card.label} className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
-              <p className="text-sm text-slate-500">{card.label}</p>
-              <p className={`mt-3 text-3xl font-bold ${card.color}`}>
-                {card.value}
-              </p>
-            </div>
-          ))}
-        </section>
-
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
-            <p className="text-sm text-slate-500">🇬🇧 United Kingdom</p>
-            <p className="mt-2 text-2xl font-bold">{ukCount} Deliveries</p>
-            <p className="mt-1 text-xs text-slate-400">UK warehouse deliveries</p>
-          </div>
-          <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
-            <p className="text-sm text-slate-500">🇮🇪 Ireland</p>
-            <p className="mt-2 text-2xl font-bold">{irelandCount} Deliveries</p>
-            <p className="mt-1 text-xs text-slate-400">Ireland warehouse deliveries</p>
-          </div>
-        </section>
-
-        <section className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
-          <div className="mb-5">
-            <h2 className="text-lg font-bold">Delivery Records</h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Search and manage delivery information.
-            </p>
-          </div>
-
-          <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-3">
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search delivery, order, customer or driver..."
-              className="rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500 md:col-span-1"
-            />
-            <select
-              value={countryFilter}
-              onChange={(e) => setCountryFilter(e.target.value)}
-              className="rounded-xl border border-slate-200 px-4 py-3 text-sm"
-            >
-              <option value="All">All Countries</option>
-              <option value="United Kingdom">United Kingdom</option>
-              <option value="Ireland">Ireland</option>
-            </select>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="rounded-xl border border-slate-200 px-4 py-3 text-sm"
-            >
-              <option value="All">All Statuses</option>
-              <option value="Pending">Pending</option>
-              <option value="Dispatched">Dispatched</option>
-              <option value="In Transit">In Transit</option>
-              <option value="Delivered">Delivered</option>
-            </select>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[850px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-400">
-                <tr>
-                  <th className="px-4 py-4">Delivery ID</th>
-                  <th className="px-4 py-4">Customer</th>
-                  <th className="px-4 py-4">Country</th>
-                  <th className="px-4 py-4">Driver</th>
-                  <th className="px-4 py-4">Date</th>
-                  <th className="px-4 py-4">Status</th>
-                  <th className="px-4 py-4">POD</th>
-                  <th className="px-4 py-4">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredDeliveries.map((d) => (
-                  <tr key={d.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-4 font-semibold text-blue-600">{d.id}</td>
-                    <td className="px-4 py-4 font-medium">{d.customer}</td>
-                    <td className="px-4 py-4">{d.country}</td>
-                    <td className="px-4 py-4">{d.driver}</td>
-                    <td className="px-4 py-4">{d.date}</td>
-                    <td className="px-4 py-4">
-                      <span className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyles[d.status]}`}>
-                        {d.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-4">
-                      {d.podReference ? (
-                        <span className="text-emerald-700">{d.podReference}</span>
-                      ) : (
-                        <span className="text-slate-400">Not available</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-4">
-                      <button
-                        onClick={() => openDetails(d)}
-                        className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-                      >
-                        View Details
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {filteredDeliveries.length === 0 && (
-                  <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
-                      No deliveries found.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {selectedDelivery && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-            <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xl font-bold">Delivery Details</h2>
-                <button
-                  onClick={() => setSelectedId(null)}
-                  className="text-2xl text-slate-400 hover:text-slate-700"
-                  aria-label="Close"
-                >
-                  ×
-                </button>
-              </div>
-
-              <div className="mt-5 grid grid-cols-2 gap-4 text-sm">
-                <div>
-                  <p className="text-slate-400">Delivery ID</p>
-                  <p className="mt-1 font-semibold">{selectedDelivery.id}</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Order ID</p>
-                  <p className="mt-1 font-semibold">{selectedDelivery.orderId}</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Customer</p>
-                  <p className="mt-1 font-semibold">{selectedDelivery.customer}</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Warehouse</p>
-                  <p className="mt-1 font-semibold">{selectedDelivery.country}</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Driver</p>
-                  <p className="mt-1 font-semibold">{selectedDelivery.driver}</p>
-                </div>
-                <div>
-                  <p className="text-slate-400">Driver Phone</p>
-                  <p className="mt-1 font-semibold">{selectedDelivery.phone}</p>
-                </div>
-                <div className="col-span-2">
-                  <p className="text-slate-400">Destination</p>
-                  <p className="mt-1 font-semibold">{selectedDelivery.destination}</p>
-                </div>
-              </div>
-
-              <div className="mt-6 space-y-4 border-t border-slate-100 pt-5">
-                <div>
-                  <label className="mb-2 block text-sm font-semibold">Update Delivery Status</label>
-                  <select
-                    value={selectedDelivery.status}
-                    onChange={(e) => updateStatus(selectedDelivery.id, e.target.value as DeliveryStatus)}
-                    className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm"
-                  >
-                    <option>Pending</option>
-                    <option>Dispatched</option>
-                    <option>In Transit</option>
-                    <option>Delivered</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-semibold">Proof of Delivery Reference</label>
-                  <input
-                    value={podInput}
-                    onChange={(e) => setPodInput(e.target.value)}
-                    placeholder="Enter POD reference"
-                    className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500"
-                  />
-                  <p className="mt-2 text-xs text-slate-400">
-                    Demo reference only. Actual POD photos must come from the driver app.
-                  </p>
-                </div>
-
-                <button
-                  onClick={savePOD}
-                  className="w-full rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700"
-                >
-                  Save POD and Mark Delivered
-                </button>
-              </div>
-            </div>
+        {/* ERROR */}
+        {error && (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            <strong>Database Error:</strong> {error}
           </div>
         )}
 
-        <p className="text-center text-xs text-slate-400">
-          Universal Food • Delivery Management • Sample frontend data
-        </p>
+        {customerWarning && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-700">
+            Customer names could not be loaded: {customerWarning}
+          </div>
+        )}
+
+        {/* INFORMATION */}
+        <section className="rounded-xl border border-blue-100 bg-blue-50 p-4">
+          <p className="text-sm font-semibold text-blue-800">
+            Live order-based delivery overview
+          </p>
+
+          <p className="mt-1 text-xs leading-5 text-blue-700">
+            Orders and customer names are requested from Supabase.
+            Driver assignments, destinations, delivery dates and POD
+            records require the confirmed deliveries database schema.
+          </p>
+        </section>
+
+        {/* SUMMARY CARDS */}
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+
+          {[
+            {
+              label: "Total Orders",
+              value: total,
+              color: "text-slate-900",
+            },
+            {
+              label: "Pending Orders",
+              value: pending,
+              color: "text-amber-600",
+            },
+            {
+              label: "Dispatched Orders",
+              value: dispatched,
+              color: "text-violet-600",
+            },
+            {
+              label: "Delivered Orders",
+              value: delivered,
+              color: "text-emerald-600",
+            },
+          ].map((card) => (
+            <div
+              key={card.label}
+              className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm"
+            >
+              <p className="text-sm text-slate-500">
+                {card.label}
+              </p>
+
+              <p className={`mt-3 text-3xl font-bold ${card.color}`}>
+                {loading ? "..." : card.value}
+              </p>
+
+              <p className="mt-2 text-xs text-slate-400">
+                Supabase order records
+              </p>
+            </div>
+          ))}
+
+        </section>
+
+        {/* ORDER VALUE */}
+        <section className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
+
+          <p className="text-sm text-slate-500">
+            Combined Order Amount
+          </p>
+
+          <p className="mt-3 text-3xl font-bold text-blue-600">
+            {loading
+              ? "..."
+              : formatAmount(
+                  orders.reduce(
+                    (sum, order) =>
+                      sum + Number(order.total_amount || 0),
+                    0
+                  )
+                )}
+          </p>
+
+          <p className="mt-2 text-xs text-slate-400">
+            Currency is not displayed because its database field
+            has not yet been confirmed.
+          </p>
+
+        </section>
+
+        {/* FILTERS */}
+        <section className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm">
+
+          <div className="mb-5">
+            <h2 className="text-lg font-bold text-slate-900">
+              Delivery Records
+            </h2>
+
+            <p className="mt-1 text-sm text-slate-400">
+              Search customer orders and review their current status.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search order or customer..."
+              className="rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500"
+            />
+
+            <select
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+              className="rounded-xl border border-slate-200 px-4 py-3 text-sm"
+            >
+              <option value="All">All Statuses</option>
+
+              {statuses.map((status) => (
+                <option key={status} value={status}>
+                  {status}
+                </option>
+              ))}
+            </select>
+
+          </div>
+
+        </section>
+
+        {/* ORDERS TABLE */}
+        <section className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
+
+          <div className="border-b border-slate-100 p-5">
+
+            <h2 className="font-bold text-slate-900">
+              Orders for Delivery
+            </h2>
+
+            <p className="mt-1 text-xs text-slate-400">
+              {loading
+                ? "Loading records..."
+                : `${filteredOrders.length} records displayed`}
+            </p>
+
+          </div>
+
+          <div className="overflow-x-auto">
+
+            <table className="w-full min-w-[850px] text-left text-sm">
+
+              <thead className="bg-slate-50 text-xs uppercase text-slate-400">
+                <tr>
+                  <th className="px-4 py-4">Order ID</th>
+                  <th className="px-4 py-4">Customer</th>
+                  <th className="px-4 py-4">Customer ID</th>
+                  <th className="px-4 py-4">Order Amount</th>
+                  <th className="px-4 py-4">Order Status</th>
+                  <th className="px-4 py-4">Action</th>
+                </tr>
+              </thead>
+
+              <tbody className="divide-y divide-slate-100">
+
+                {loading && (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-4 py-10 text-center text-slate-400"
+                    >
+                      Loading orders from Supabase...
+                    </td>
+                  </tr>
+                )}
+
+                {!loading &&
+                  !error &&
+                  filteredOrders.map((order) => (
+                    <tr
+                      key={String(order.id)}
+                      className="hover:bg-slate-50"
+                    >
+
+                      <td className="px-4 py-4 font-semibold text-blue-600">
+                        {order.id}
+                      </td>
+
+                      <td className="px-4 py-4 font-medium">
+                        {getCustomerName(order)}
+                      </td>
+
+                      <td className="px-4 py-4 text-slate-500">
+                        {order.customer_id || "—"}
+                      </td>
+
+                      <td className="px-4 py-4 font-semibold">
+                        {formatAmount(order.total_amount)}
+                      </td>
+
+                      <td className="px-4 py-4">
+                        <span
+                          className={`rounded-full px-3 py-1 text-xs font-semibold ${statusStyle(
+                            order.status
+                          )}`}
+                        >
+                          {order.status || "Not set"}
+                        </span>
+                      </td>
+
+                      <td className="px-4 py-4">
+                        <button
+                          onClick={() => setSelectedOrder(order)}
+                          className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                        >
+                          View Details
+                        </button>
+                      </td>
+
+                    </tr>
+                  ))}
+
+                {!loading && !error && filteredOrders.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-4 py-10 text-center text-slate-400"
+                    >
+                      No orders found in the database.
+                    </td>
+                  </tr>
+                )}
+
+              </tbody>
+
+            </table>
+
+          </div>
+
+        </section>
+
+        {/* PENDING BACKEND FEATURES */}
+        <section className="rounded-2xl border border-orange-100 bg-white p-6 shadow-sm">
+
+          <h2 className="font-bold text-slate-900">
+            Delivery Integration Requirements
+          </h2>
+
+          <p className="mt-2 text-sm leading-6 text-slate-600">
+            These features are not connected yet because their
+            backend fields have not been confirmed.
+          </p>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+
+            {[
+              "Driver assignment and contact details",
+              "Delivery destination and scheduled date",
+              "Delivery status updates",
+              "Proof of delivery photo and reference",
+              "Cash and cheque collection records",
+              "Delivery ETA",
+            ].map((feature) => (
+              <div
+                key={feature}
+                className="rounded-xl bg-orange-50 p-3 text-sm text-orange-800"
+              >
+                <span className="mr-2">○</span>
+                {feature}
+              </div>
+            ))}
+
+          </div>
+
+        </section>
+
+        <footer className="border-t border-slate-200 pt-5 text-center text-xs text-slate-400">
+          © 2026 Universal Food Wholesale Management System
+        </footer>
+
       </div>
+
+      {/* ORDER DETAILS MODAL */}
+      {selectedOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
+
+            <div className="flex items-center justify-between">
+
+              <div>
+                <p className="text-xs text-slate-400">
+                  Order Information
+                </p>
+
+                <h2 className="mt-1 break-all text-xl font-bold text-slate-900">
+                  {selectedOrder.id}
+                </h2>
+              </div>
+
+              <button
+                onClick={() => setSelectedOrder(null)}
+                className="text-2xl text-slate-400 hover:text-slate-700"
+                aria-label="Close"
+              >
+                ×
+              </button>
+
+            </div>
+
+            <div className="mt-6 space-y-4">
+
+              <div className="rounded-xl bg-slate-50 p-4">
+                <p className="text-xs text-slate-400">
+                  Customer
+                </p>
+
+                <p className="mt-1 font-semibold">
+                  {getCustomerName(selectedOrder)}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+
+                <div>
+                  <p className="text-xs text-slate-400">
+                    Customer ID
+                  </p>
+
+                  <p className="mt-1 break-all text-sm font-medium">
+                    {selectedOrder.customer_id || "—"}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs text-slate-400">
+                    Created By
+                  </p>
+
+                  <p className="mt-1 break-all text-sm font-medium">
+                    {selectedOrder.created_by || "—"}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs text-slate-400">
+                    Order Amount
+                  </p>
+
+                  <p className="mt-1 text-sm font-medium">
+                    {formatAmount(selectedOrder.total_amount)}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs text-slate-400">
+                    Order Status
+                  </p>
+
+                  <span
+                    className={`mt-1 inline-block rounded-full px-3 py-1 text-xs font-semibold ${statusStyle(
+                      selectedOrder.status
+                    )}`}
+                  >
+                    {selectedOrder.status || "Not set"}
+                  </span>
+                </div>
+
+              </div>
+
+              <p className="border-t border-slate-100 pt-4 text-xs leading-5 text-slate-400">
+                Driver, destination, ETA and proof-of-delivery
+                information will be displayed after the deliveries
+                backend is connected.
+              </p>
+
+            </div>
+
+            <button
+              onClick={() => setSelectedOrder(null)}
+              className="mt-6 w-full rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700"
+            >
+              Close Details
+            </button>
+
+          </div>
+        </div>
+      )}
+
     </main>
   );
 }
