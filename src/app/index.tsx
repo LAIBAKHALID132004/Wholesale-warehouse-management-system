@@ -279,18 +279,18 @@ export default function WholesaleApp() {
     const { user, errorMessage } = await handleSupabaseSignIn(email, password);
     setIsSigningIn(false);
 
-    if (user) {
-      setAuthMode("Supabase Live");
-      setIsLoggedIn(true);
+    if (!user) {
+      setIsLoggedIn(false);
+      Alert.alert(
+        "Sign In Failed",
+        errorMessage || "Invalid email or password.",
+      );
       return;
     }
 
-    setAuthMode("Demo Preview");
-    setIsCatalogLive(false);
+    setAuthMode("Supabase Live");
+    setIsCatalogLive(true);
     setIsLoggedIn(true);
-    if (errorMessage) {
-      console.log("Demo preview fallback active:", errorMessage);
-    }
   };
 
   const enterDemoDirectly = () => {
